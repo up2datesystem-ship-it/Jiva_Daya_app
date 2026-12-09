@@ -75,11 +75,13 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                 isAdmin: isAdmin,
                 onPlace: isAdmin ? () => _placeOrder(context, data.items) : null,
                 onReceive: isAdmin
-                    ? (id) {
+                    ? (id) async {
                         try {
-                          ref.read(inventoryRepositoryProvider).receiveOrder(id);
+                          await ref
+                              .read(storeProvider.notifier)
+                              .receiveOrderAsync(id);
                         } on JeevadayaException catch (error) {
-                          _message(context, error.message);
+                          if (context.mounted) _message(context, error.message);
                         }
                       }
                     : null,
@@ -98,7 +100,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
     );
     if (draft == null || !context.mounted) return;
     try {
-      ref.read(storeProvider.notifier).createItem(
+      await ref.read(storeProvider.notifier).createItemAsync(
             title: draft.title,
             category: draft.category,
             language: draft.language,
@@ -119,7 +121,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
     );
     if (draft == null || !context.mounted) return;
     try {
-      ref.read(inventoryRepositoryProvider).updateStockAndPrice(
+      await ref.read(storeProvider.notifier).updateStockAndPriceAsync(
             itemId: item.id,
             availableStock: draft.stock,
             costPrice: draft.costPrice,
@@ -137,7 +139,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
     );
     if (order == null || !context.mounted) return;
     try {
-      ref.read(inventoryRepositoryProvider).placeOrder(
+      await ref.read(storeProvider.notifier).placeOrderAsync(
             supplierName: order.supplier,
             items: order.lines,
           );

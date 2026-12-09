@@ -426,19 +426,20 @@ class _DevoteeSheetState extends ConsumerState<_DevoteeSheet> {
     return showDevoteeEditor(context, ref, devotee);
   }
 
-  void _save(Devotee devotee, bool blacklisted) {
+  Future<void> _save(Devotee devotee, bool blacklisted) async {
     try {
-      ref.read(devoteeRepositoryProvider).setBlacklist(
+      await ref.read(storeProvider.notifier).setBlacklistAsync(
             devoteeId: devotee.id,
             blacklisted: blacklisted,
             reason: _reason.text,
           );
+      if (!mounted) return;
       setState(() {
         _pendingBlacklist = null;
         _blacklistError = null;
       });
     } on JeevadayaException catch (error) {
-      setState(() => _blacklistError = error.message);
+      if (mounted) setState(() => _blacklistError = error.message);
     }
   }
 }
@@ -472,6 +473,7 @@ class _DevoteeEditorState extends ConsumerState<_DevoteeEditor> {
   late final TextEditingController _group =
       TextEditingController(text: widget.devotee?.groupOrCounselor ?? '');
   String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -573,39 +575,50 @@ class _DevoteeEditorState extends ConsumerState<_DevoteeEditor> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: _saving ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? 'Saving...' : 'Save'),
+        ),
       ],
     );
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    setState(() => _error = null);
-    final repo = ref.read(devoteeRepositoryProvider);
+    setState(() {
+      _error = null;
+      _saving = true;
+    });
+    final store = ref.read(storeProvider.notifier);
     try {
       final existing = widget.devotee;
       if (existing == null) {
-        final created = repo.addDevotee(
+        final created = await store.addDevoteeAsync(
           fullName: _name.text,
           phoneNumber: _phone.text,
           groupOrCounselor: _group.text,
         );
-        Navigator.pop(context, created);
+        if (mounted) Navigator.pop(context, created);
       } else {
-        repo.updateDevotee(
+        await store.updateDevoteeAsync(
           id: existing.id,
           fullName: _name.text,
           phoneNumber: _phone.text,
           groupOrCounselor: _group.text,
         );
-        final updated = repo.devotees.firstWhere((d) => d.id == existing.id);
+        if (!mounted) return;
+        final updated =
+            ref.read(storeProvider).devotees.firstWhere((d) => d.id == existing.id);
         Navigator.pop(context, updated);
       }
     } on JeevadayaException catch (error) {
-      setState(() => _error = error.message);
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 }

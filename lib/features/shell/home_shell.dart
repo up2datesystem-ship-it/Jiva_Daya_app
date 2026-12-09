@@ -81,6 +81,21 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
             ),
           IconButton(
+            tooltip: 'Sync with server',
+            onPressed: () async {
+              try {
+                await ref.read(storeProvider.notifier).refreshFromServer();
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('$e')),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.sync_rounded),
+          ),
+          IconButton(
             tooltip: 'Sign out ${session.name}',
             onPressed: () => ref.read(authRepositoryProvider).logout(),
             icon: const Icon(Icons.logout_rounded),

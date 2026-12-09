@@ -3,17 +3,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:jeevadaya_app/app.dart';
+import 'package:jeevadaya_app/data/providers/store_provider.dart';
+
+Widget _offlineApp() => ProviderScope(
+      overrides: [remoteApiProvider.overrideWithValue(null)],
+      child: const JeevadayaApp(),
+    );
 
 void main() {
   testWidgets('login offers the admin and coordinator roles', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: JeevadayaApp()));
+    await tester.pumpWidget(_offlineApp());
     expect(find.text('Jeevadaya Marathon'), findsOneWidget);
     expect(find.text('Admin'), findsOneWidget);
     expect(find.text('Coordinator'), findsOneWidget);
   });
 
   testWidgets('admin pin opens the dashboard', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: JeevadayaApp()));
+    await tester.pumpWidget(_offlineApp());
     await tester.enterText(find.byType(TextField), '1111');
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
@@ -22,7 +28,7 @@ void main() {
   });
 
   testWidgets('add person form validates and creates a devotee', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: JeevadayaApp()));
+    await tester.pumpWidget(_offlineApp());
     await tester.enterText(find.byType(TextField), '1111');
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();

@@ -17,6 +17,7 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _pin = TextEditingController();
   UserRole _role = UserRole.admin;
+  bool _loading = false;
 
   @override
   void dispose() {
@@ -24,13 +25,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_loading) return;
+    setState(() => _loading = true);
     try {
-      ref.read(authRepositoryProvider).login(role: _role, pin: _pin.text.trim());
+      await ref
+          .read(storeProvider.notifier)
+          .loginAsync(role: _role, pin: _pin.text.trim());
     } on JeevadayaException catch (error) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -112,8 +121,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 16),
                         FilledButton(
-                          onPressed: _submit,
-                          child: const Text('Sign in'),
+                          onPressed: _loading ? null : _submit,
+                          child: Text(_loading ? 'Signing in...' : 'Sign in'),
                         ),
                       ],
                     ),

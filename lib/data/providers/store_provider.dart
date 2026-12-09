@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/constants/enums.dart';
 import '../../domain/models/cart_line.dart';
@@ -12,6 +13,11 @@ import '../../domain/repositories/repositories.dart';
 import '../../domain/session.dart';
 import '../jeevadaya_data.dart';
 import '../repositories/in_memory_repository.dart';
+import '../repositories/remote_api.dart';
+
+final remoteApiProvider = Provider<RemoteApiClient?>(
+  (ref) => RemoteApiClient(),
+);
 
 class JeevadayaStore extends Notifier<JeevadayaData>
     implements
@@ -22,6 +28,8 @@ class JeevadayaStore extends Notifier<JeevadayaData>
         AuthRepository {
   late InMemoryRepository _repo;
 
+  RemoteApiClient? get _remote => ref.read(remoteApiProvider);
+
   @override
   JeevadayaData build() {
     _repo = seededRepository();
@@ -31,6 +39,234 @@ class JeevadayaStore extends Notifier<JeevadayaData>
   InMemoryRepository get repository => _repo;
 
   void _commit() => state = _repo.data;
+
+  Future<void> refreshFromServer() async {
+    final remote = _remote;
+    final currentSession = state.session;
+    if (remote == null || currentSession == null) return;
+    final fresh = await remote.fetchAll(currentSession);
+    _repo = InMemoryRepository(fresh);
+    _commit();
+  }
+
+  Future<void> loginAsync({required UserRole role, required String pin}) async {
+    final remote = _remote;
+    if (remote == null) {
+      login(role: role, pin: pin);
+      return;
+    }
+    final nextSession = await remote.login(role: role, pin: pin);
+    final fresh = await remote.fetchAll(nextSession);
+    _repo = InMemoryRepository(fresh);
+    _commit();
+  }
+
+  Future<CatalogItem> createItemAsync({
+    required String title,
+    required ItemCategory category,
+    String? language,
+    BookSize? bookSize,
+    required double costPrice,
+    required double sellingPrice,
+    required int availableStock,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return createItem(
+        title: title,
+        category: category,
+        language: language,
+        bookSize: bookSize,
+        costPrice: costPrice,
+        sellingPrice: sellingPrice,
+        availableStock: availableStock,
+      );
+    }
+    final draft = CatalogItem(
+      id: const Uuid().v4(),
+      title: title.trim(),
+      category: category,
+      language: category == ItemCategory.book ? language : null,
+      bookSize: category == ItemCategory.book ? bookSize : null,
+      costPrice: costPrice,
+      sellingPrice: sellingPrice,
+      availableStock: availableStock,
+      issuedOutStock: 0,
+    );
+    final created = await remote.createItem(draft);
+    await refreshFromServer();
+    return created;
+  }
+
+  Future<void> updateStockAndPriceAsync({
+    required String itemId,
+    required int availableStock,
+    required double costPrice,
+    required double sellingPrice,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      updateStockAndPrice(
+        itemId: itemId,
+        availableStock: availableStock,
+        costPrice: costPrice,
+        sellingPrice: sellingPrice,
+      );
+      return;
+    }
+    await remote.updateStockAndPrice(
+      itemId: itemId,
+      availableStock: availableStock,
+      costPrice: costPrice,
+      sellingPrice: sellingPrice,
+    );
+    await refreshFromServer();
+  }
+
+  Future<StockOrder> placeOrderAsync({
+    required String supplierName,
+    required List<StockOrderItem> items,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return placeOrder(supplierName: supplierName, items: items);
+    }
+    final order = await remote.placeOrder(supplierName: supplierName, items: items);
+    await refreshFromServer();
+    return order;
+  }
+
+  Future<void> receiveOrderAsync(String orderId) async {
+    final remote = _remote;
+    if (remote == null) {
+      receiveOrder(orderId);
+      return;
+    }
+    await remote.receiveOrder(orderId);
+    await refreshFromServer();
+  }
+
+  Future<Devotee> addDevoteeAsync({
+    required String fullName,
+    required String phoneNumber,
+    String? groupOrCounselor,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return addDevotee(
+        fullName: fullName,
+        phoneNumber: phoneNumber,
+        groupOrCounselor: groupOrCounselor,
+      );
+    }
+    final devotee = await remote.addDevotee(
+      fullName: fullName,
+      phoneNumber: phoneNumber,
+      groupOrCounselor: groupOrCounselor,
+    );
+    await refreshFromServer();
+    return devotee;
+  }
+
+  Future<void> updateDevoteeAsync({
+    required String id,
+    required String fullName,
+    required String phoneNumber,
+    String? groupOrCounselor,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      updateDevotee(
+        id: id,
+        fullName: fullName,
+        phoneNumber: phoneNumber,
+        groupOrCounselor: groupOrCounselor,
+      );
+      return;
+    }
+    await remote.updateDevotee(
+      id: id,
+      fullName: fullName,
+      phoneNumber: phoneNumber,
+      groupOrCounselor: groupOrCounselor,
+    );
+    await refreshFromServer();
+  }
+
+  Future<void> setBlacklistAsync({
+    required String devoteeId,
+    required bool blacklisted,
+    String? reason,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      setBlacklist(
+        devoteeId: devoteeId,
+        blacklisted: blacklisted,
+        reason: reason,
+      );
+      return;
+    }
+    await remote.setBlacklist(
+      devoteeId: devoteeId,
+      blacklisted: blacklisted,
+      reason: reason,
+    );
+    await refreshFromServer();
+  }
+
+  Future<IssuanceRecord> issueAsync({
+    required String devoteeId,
+    required String coordinatorName,
+    required List<CartLine> lines,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return issue(
+        devoteeId: devoteeId,
+        coordinatorName: coordinatorName,
+        lines: lines,
+      );
+    }
+    final record = await remote.issue(
+      devoteeId: devoteeId,
+      coordinatorName: coordinatorName,
+      lines: lines,
+    );
+    await refreshFromServer();
+    return record;
+  }
+
+  Future<SettlementPayment> settleAsync({
+    required String issuanceId,
+    required String coordinatorName,
+    required Map<String, int> returnedQty,
+    required double amountPaid,
+    required PaymentMode paymentMode,
+    String? transactionRef,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return settle(
+        issuanceId: issuanceId,
+        coordinatorName: coordinatorName,
+        returnedQty: returnedQty,
+        amountPaid: amountPaid,
+        paymentMode: paymentMode,
+        transactionRef: transactionRef,
+      );
+    }
+    final payment = await remote.settle(
+      issuanceId: issuanceId,
+      coordinatorName: coordinatorName,
+      returnedQty: returnedQty,
+      amountPaid: amountPaid,
+      paymentMode: paymentMode,
+      transactionRef: transactionRef,
+    );
+    await refreshFromServer();
+    return payment;
+  }
 
   @override
   List<CatalogItem> get items => state.items;
@@ -58,6 +294,7 @@ class JeevadayaStore extends Notifier<JeevadayaData>
 
   @override
   void logout() {
+    _remote?.clearToken();
     _repo.logout();
     _commit();
   }

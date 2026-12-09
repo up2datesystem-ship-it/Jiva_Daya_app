@@ -26,6 +26,7 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
   final _search = TextEditingController();
   ItemCategory? _category;
   String? _language;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -311,11 +312,11 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
                     ),
                   ),
                   FilledButton.icon(
-                    onPressed: blocked || lines.isEmpty
+                    onPressed: blocked || lines.isEmpty || _submitting
                         ? null
                         : () => _review(devotee, lines),
                     icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                    label: const Text('Review & Issue'),
+                    label: Text(_submitting ? 'Issuing...' : 'Review & Issue'),
                   ),
                 ],
               ),
@@ -389,21 +390,28 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
     if (confirmed == true && mounted) _confirm(devotee, lines);
   }
 
-  void _confirm(Devotee devotee, List<CartLine> lines) {
+  Future<void> _confirm(Devotee devotee, List<CartLine> lines) async {
+    if (_submitting) return;
     final session = ref.read(storeProvider).session;
     if (session == null) return;
+    setState(() => _submitting = true);
     try {
-      final record = ref.read(issuanceRepositoryProvider).issue(
+      final record = await ref.read(storeProvider.notifier).issueAsync(
             devoteeId: devotee.id,
             coordinatorName: session.name,
             lines: lines,
           );
-      setState(_qty.clear);
+      if (!mounted) return;
+      setState(() => _qty.clear());
       openIssuanceSlip(context, record.id);
     } on JeevadayaException catch (error) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 }

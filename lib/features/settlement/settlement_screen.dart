@@ -24,6 +24,7 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
   final _amount = TextEditingController();
   final _ref = TextEditingController();
   PaymentMode _mode = PaymentMode.cash;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -314,9 +315,10 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed:
-                      preview.isValid ? () => _confirm(issuance.id) : null,
-                  child: const Text('Confirm settlement'),
+                  onPressed: preview.isValid && !_submitting
+                      ? () => _confirm(issuance.id)
+                      : null,
+                  child: Text(_submitting ? 'Settling...' : 'Confirm settlement'),
                 ),
               ),
             ),
@@ -326,11 +328,13 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
     );
   }
 
-  void _confirm(String issuanceId) {
+  Future<void> _confirm(String issuanceId) async {
+    if (_submitting) return;
     final session = ref.read(storeProvider).session;
     if (session == null) return;
+    setState(() => _submitting = true);
     try {
-      final payment = ref.read(issuanceRepositoryProvider).settle(
+      final payment = await ref.read(storeProvider.notifier).settleAsync(
             issuanceId: issuanceId,
             coordinatorName: session.name,
             returnedQty: _returns,
@@ -338,6 +342,7 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
             paymentMode: _mode,
             transactionRef: _ref.text,
           );
+      if (!mounted) return;
       setState(() {
         _amount.clear();
         _ref.clear();
@@ -345,9 +350,13 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
       });
       openAcknowledgment(context, payment.receiptNumber);
     } on JeevadayaException catch (error) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 }
