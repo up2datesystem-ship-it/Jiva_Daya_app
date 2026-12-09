@@ -1,0 +1,66 @@
+# ISKCON Jeevadaya Book Distribution App - Cursor Rules
+
+## 1. Project Identity & Domain
+- **App Name:** Jeevadaya Marathon Manager (ISKCON Book & Gift Distribution System)
+- **Platform:** Flutter for Android and iOS phones. Tablet width can use a side rail. Web is not a target.
+- **Core Purpose:** Manage book & gift inventory, purchase order stock intake, credit-based book issuance (`ISSUED - UNPAID`), unsold stock returns, partial/full cash/UPI settlements, instant PDF Issuance Slips & Payment Acknowledgment Receipts (downloadable + WhatsApp shareable), blacklist enforcement, and marathon statistics reporting.
+
+## 2. Tech Stack & Strict Conventions
+- **State Management:** `flutter_riverpod` (use `NotifierProvider` / `AsyncNotifierProvider` or `@riverpod` annotations).
+- **Models & Immutability:** `freezed` + `json_serializable`. Every domain entity must be immutable with `fromJson`/`toJson`.
+- **Database & Hosting (CRITICAL):**
+  - **Host:** Railway. One **dart_frog** API service in `server/`, and **PostgreSQL** as the database.
+  - **Flutter is a client only.** Screens and Riverpod providers talk to repository interfaces (`abstract class InventoryRepository`, `IssuanceRepository`, `DevoteeRepository`, `ReportRepository`). They never open Postgres and never hold `DATABASE_URL`.
+  - **Phase 1:** Implement local mock/in-memory or `Drift` (SQLite) repositories so the app works offline-first. The remote implementation is an HTTP client to the Railway API, using the same JSON field names as the Freezed models. Swapping it in must not touch UI or providers.
+  - Do not add Firebase, Supabase, or a second backend language. Node/Python would duplicate the models.
+  - `DATABASE_URL` lives only on the Railway API service. The app receives an API base URL.
+- **PDF & Sharing:** Use `pdf` + `printing` to build receipts/reports, `path_provider` for local downloads, and `share_plus` (`SharePlus.instance.share(...)`) for direct WhatsApp forwarding.
+- **Currency & Formatting:** Use Indian Rupees (`₹`) and `intl` package for dates/numbers.
+
+## 3. Domain Rules & Business Logic Guardrails
+1. **Roles:**
+   - `admin` (Main Stock Incharge): Full access—catalog CRUD, Cost Price visibility, Purchase Order intake, stock adjustments, Devotee Blacklist toggle, and final Marathon Statistics export.
+   - `coordinator` (Issuance Counter): Operational access only—view available stock (hide Cost Price), issue books/gifts on credit, process unsold returns, record settlements, and download/forward receipts.
+2. **Blacklist Enforcement:**
+   - If `devotee.isBlacklisted == true`, block all new book/gift issuances immediately with a clear warning showing `blacklistReason`.
+3. **Two-Stage Receipt Lifecycle:**
+   - **Stage 1 (Issuance):** Deducts `availableStock`, increments `issuedOutStock`, creates `IssuanceRecord` with status `issuedUnpaid`, updates `devotee.currentPendingDue`, and immediately generates a downloadable/shareable **Issuance Slip / Challan** marked `ISSUED - UNPAID`.
+   - **Stage 2 (Settlement):** Accepts unsold returned quantities (re-adds to `availableStock`, reduces `netPayable`) + payment amount (`Cash` / `UPI` / `Bank Transfer`). Updates status to `partiallyPaid` or `settled`. Immediately generates a unique **Payment Acknowledgment Receipt (`ACK-YYYY-XXXX`)** showing original value, returned value, previous payments, current payment, and remaining balance (`₹0` if cleared), with one-tap Download and Share/Forward buttons.
+4. **Catalog Distinction:**
+   - `ItemCategory.book` requires `language` (e.g., Kannada, English, Hindi, Marathi, Telugu) and `bookSize` (`Maha-Big`, `Big`, `Medium`, `Small`), plus `costPrice` and `sellingPrice`.
+   - `ItemCategory.gift` has `language = null` and `bookSize = null`, with `costPrice` and `sellingPrice`.
+
+## 4. Folder Architecture (Feature-First Clean Architecture)
+```text
+lib/
+├── core/
+│   ├── constants/        # Enums, app strings, receipt headers
+│   ├── theme/            # Material 3 color scheme & typography
+│   ├── utils/            # Currency/date formatters, ID generators
+│   └── services/
+│       ├── receipt_pdf_service.dart   # Issuance Slip & ACK Receipt PDF builder
+│       └── file_share_service.dart    # Save to Downloads + SharePlus forwarding
+├── domain/
+│   ├── models/           # Freezed models (CatalogItem, StockOrder, Devotee, IssuanceRecord, SettlementPayment)
+│   └── repositories/     # Abstract repository interfaces
+├── data/
+│   ├── repositories/     # In-memory / SQLite (Drift) implementations with realistic ISKCON seed data
+│   └── remote/           # Later: HTTP clients for the Railway dart_frog API
+└── features/
+    ├── auth/             # Login & Role switcher (Admin vs Coordinator)
+    ├── dashboard/        # Live metrics, low-stock alerts, quick actions
+    ├── inventory/        # Catalog list, language filters, Purchase Order stock intake
+    ├── devotees/         # Devotee directory, credit ledger, Blacklist toggle
+    ├── issuance/         # Credit cart, blacklist check, Issuance Slip screen
+    ├── settlement/       # Unsold returns, payment entry, ACK Receipt screen
+    └── reports/          # Language-wise counts, BBT size stats, defaulter list, PDF/CSV export
+
+server/                   # dart_frog API deployed to Railway; talks to PostgreSQL
+```
+
+## 5. Coding Standards
+
+* Always write complete, compilable Dart files—never leave `// TODO: implement` placeholders in core business logic.
+* Separate UI widgets from Riverpod state controllers.
+* Handle edge cases: preventing issuance quantity > `availableStock`, preventing settlement payment > `remainingBalance`, and atomic state updates across inventory, issuance, and devotee balances.
+* JSON field names on the Railway API match the Freezed models in `PROJECT_SPEC.md`. Postgres tables mirror those same entities.

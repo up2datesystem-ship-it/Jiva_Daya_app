@@ -1,0 +1,488 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:postgres/postgres.dart';
+
+import 'ledger.dart';
+import 'seed.dart';
+
+class PostgresStore {
+  PostgresStore(this._connection);
+
+  final Connection _connection;
+  static PostgresStore? _instance;
+
+  static Future<PostgresStore> open() async {
+    final existing = _instance;
+    if (existing != null) return existing;
+    final url = Platform.environment['DATABASE_URL'];
+    if (url == null || url.isEmpty) {
+      throw ApiException(500, 'DATABASE_URL is not set.');
+    }
+    final uri = Uri.parse(url);
+    final userInfo = uri.userInfo.split(':');
+    final connection = await Connection.open(
+      Endpoint(
+        host: uri.host,
+        port: uri.hasPort ? uri.port : 5432,
+        database: uri.path.replaceFirst('/', ''),
+        username: Uri.decodeComponent(userInfo.first),
+        password: userInfo.length > 1
+            ? Uri.decodeComponent(userInfo.sublist(1).join(':'))
+            : null,
+      ),
+      settings: ConnectionSettings(sslMode: SslMode.require),
+    );
+    final store = PostgresStore(connection);
+    await store._ensure();
+    _instance = store;
+    return store;
+  }
+
+  Future<T> run<T>(T Function(Ledger ledger) action) {
+    return _connection.runTx((session) async {
+      await session.execute(
+        'lock table catalog_items, stock_orders, stock_order_items, devotees, '
+        'issuance_records, issuance_line_items, settlement_payments, counters '
+        'in share row exclusive mode',
+      );
+      final ledger = await _load(session);
+      final result = action(ledger);
+      await _save(session, ledger);
+      return result;
+    });
+  }
+
+  Future<void> _ensure() async {
+    for (final statement in _schema) {
+      await _connection.execute(statement);
+    }
+    final count = await _connection.execute('select count(*) as n from catalog_items');
+    final n = count.first.toColumnMap()['n'];
+    if (n == 0 || n == '0') {
+      await _connection.runTx((session) async {
+        await _save(session, seedLedger());
+      });
+    }
+  }
+}
+
+Future<Ledger> _load(Session session) async {
+  final counters = await session.execute('select * from counters where id = 1');
+  final counter = counters.isEmpty ? null : counters.first.toColumnMap();
+  final items = await session.execute('select * from catalog_items order by id');
+  final devotees = await session.execute('select * from devotees order by full_name');
+  final orders = await session.execute('select * from stock_orders order by order_date');
+  final orderItems = await session.execute('select * from stock_order_items order by id');
+  final issuances = await session.execute('select * from issuance_records order by issued_at');
+  final lines = await session.execute('select * from issuance_line_items order by id');
+  final payments = await session.execute('select * from settlement_payments order by paid_at');
+
+  final linesByOrder = <String, List<OrderLine>>{};
+  for (final row in orderItems) {
+    final map = row.toColumnMap();
+    final orderId = map['order_id'] as String;
+    linesByOrder.putIfAbsent(orderId, () => []).add(
+          OrderLine(
+            itemId: map['item_id'] as String,
+            itemTitle: map['item_title'] as String,
+            quantity: map['quantity'] as int,
+            unitCostPrice: (map['unit_cost_price'] as num).toDouble(),
+          ),
+        );
+  }
+  final linesByIssuance = <String, List<IssuanceLine>>{};
+  for (final row in lines) {
+    final map = row.toColumnMap();
+    final issuanceId = map['issuance_id'] as String;
+    linesByIssuance.putIfAbsent(issuanceId, () => []).add(
+          IssuanceLine(
+            itemId: map['item_id'] as String,
+            title: map['title'] as String,
+            language: map['language'] as String?,
+            category: map['category'] as String,
+            qtyIssued: map['qty_issued'] as int,
+            qtyReturned: map['qty_returned'] as int,
+            unitSellingPrice: (map['unit_selling_price'] as num).toDouble(),
+          ),
+        );
+  }
+
+  return Ledger(
+    nextIssuance: counter?['next_issuance'] as int? ?? 101,
+    nextReceipt: counter?['next_receipt'] as int? ?? 1,
+    nextOrder: counter?['next_order'] as int? ?? 1,
+    items: [
+      for (final row in items)
+        CatalogRow(
+          id: row[0] as String,
+          title: row[1] as String,
+          category: row[2] as String,
+          language: row[3] as String?,
+          bookSize: row[4] as String?,
+          costPrice: (row[5] as num).toDouble(),
+          sellingPrice: (row[6] as num).toDouble(),
+          availableStock: row[7] as int,
+          issuedOutStock: row[8] as int,
+          lowStockThreshold: row[9] as int,
+        ),
+    ],
+    orders: [
+      for (final row in orders)
+        () {
+          final map = row.toColumnMap();
+          return OrderRow(
+            id: map['id'] as String,
+            supplierName: map['supplier_name'] as String,
+            orderDate: map['order_date'] as DateTime,
+            receivedDate: map['received_date'] as DateTime?,
+            status: map['status'] as String,
+            items: linesByOrder[map['id']] ?? const [],
+          );
+        }(),
+    ],
+    devotees: [
+      for (final row in devotees)
+        () {
+          final map = row.toColumnMap();
+          return DevoteeRow(
+            id: map['id'] as String,
+            fullName: map['full_name'] as String,
+            phoneNumber: map['phone_number'] as String,
+            groupOrCounselor: map['group_or_counselor'] as String?,
+            isBlacklisted: map['is_blacklisted'] as bool,
+            blacklistReason: map['blacklist_reason'] as String?,
+            totalBooksTaken: map['total_books_taken'] as int,
+            totalBooksReturned: map['total_books_returned'] as int,
+            currentPendingDue: (map['current_pending_due'] as num).toDouble(),
+          );
+        }(),
+    ],
+    issuances: [
+      for (final row in issuances)
+        () {
+          final map = row.toColumnMap();
+          return IssuanceRow(
+            id: map['id'] as String,
+            devoteeId: map['devotee_id'] as String,
+            devoteeName: map['devotee_name'] as String,
+            devoteePhone: map['devotee_phone'] as String,
+            issuedByCoordinatorName: map['issued_by'] as String,
+            issuedAt: map['issued_at'] as DateTime,
+            items: linesByIssuance[map['id']] ?? const [],
+            grossAmount: (map['gross_amount'] as num).toDouble(),
+            returnedValue: (map['returned_value'] as num).toDouble(),
+            netPayable: (map['net_payable'] as num).toDouble(),
+            totalPaid: (map['total_paid'] as num).toDouble(),
+            remainingBalance: (map['remaining_balance'] as num).toDouble(),
+            status: map['status'] as String,
+          );
+        }(),
+    ],
+    payments: [
+      for (final row in payments)
+        () {
+          final map = row.toColumnMap();
+          final raw = map['returned_items'];
+          final decoded = raw is String
+              ? jsonDecode(raw) as List
+              : raw is List
+                  ? raw
+                  : <Object?>[];
+          return PaymentRow(
+            id: map['id'] as String,
+            receiptNumber: map['receipt_number'] as String,
+            issuanceId: map['issuance_id'] as String,
+            devoteeId: map['devotee_id'] as String,
+            devoteeName: map['devotee_name'] as String,
+            devoteePhone: map['devotee_phone'] as String,
+            returnedItemsSnapshot: [
+              for (final item in decoded) Map<String, Object?>.from(item as Map),
+            ],
+            grossAmount: (map['gross_amount'] as num).toDouble(),
+            returnedValue: (map['returned_value'] as num).toDouble(),
+            netPayable: (map['net_payable'] as num).toDouble(),
+            amountPaid: (map['amount_paid'] as num).toDouble(),
+            previousPaidTotal: (map['previous_paid_total'] as num).toDouble(),
+            balanceAfterPayment: (map['balance_after_payment'] as num).toDouble(),
+            paymentMode: map['payment_mode'] as String,
+            transactionRef: map['transaction_ref'] as String?,
+            collectedByCoordinatorName: map['collected_by'] as String,
+            paidAt: map['paid_at'] as DateTime,
+          );
+        }(),
+    ],
+  );
+}
+
+Future<void> _save(Session session, Ledger ledger) async {
+  await session.execute('delete from settlement_payments');
+  await session.execute('delete from issuance_line_items');
+  await session.execute('delete from issuance_records');
+  await session.execute('delete from stock_order_items');
+  await session.execute('delete from stock_orders');
+  await session.execute('delete from devotees');
+  await session.execute('delete from catalog_items');
+  await session.execute('delete from counters');
+  await session.execute(
+    Sql.named(
+      'insert into counters (id, next_issuance, next_receipt, next_order) '
+      'values (1, @issuance, @receipt, @order)',
+    ),
+    parameters: {
+      'issuance': ledger.nextIssuance,
+      'receipt': ledger.nextReceipt,
+      'order': ledger.nextOrder,
+    },
+  );
+  for (final item in ledger.items) {
+    await session.execute(
+      Sql.named(
+        'insert into catalog_items (id, title, category, language, book_size, cost_price, '
+        'selling_price, available_stock, issued_out_stock, low_stock_threshold) '
+        'values (@id, @title, @category, @language, @bookSize, @cost, @sell, @available, @out, @low)',
+      ),
+      parameters: {
+        'id': item.id,
+        'title': item.title,
+        'category': item.category,
+        'language': item.language,
+        'bookSize': item.bookSize,
+        'cost': item.costPrice,
+        'sell': item.sellingPrice,
+        'available': item.availableStock,
+        'out': item.issuedOutStock,
+        'low': item.lowStockThreshold,
+      },
+    );
+  }
+  for (final devotee in ledger.devotees) {
+    await session.execute(
+      Sql.named(
+        'insert into devotees (id, full_name, phone_number, group_or_counselor, is_blacklisted, '
+        'blacklist_reason, total_books_taken, total_books_returned, current_pending_due) '
+        'values (@id, @name, @phone, @group, @blacklisted, @reason, @taken, @returned, @due)',
+      ),
+      parameters: {
+        'id': devotee.id,
+        'name': devotee.fullName,
+        'phone': devotee.phoneNumber,
+        'group': devotee.groupOrCounselor,
+        'blacklisted': devotee.isBlacklisted,
+        'reason': devotee.blacklistReason,
+        'taken': devotee.totalBooksTaken,
+        'returned': devotee.totalBooksReturned,
+        'due': devotee.currentPendingDue,
+      },
+    );
+  }
+  for (final order in ledger.orders) {
+    await session.execute(
+      Sql.named(
+        'insert into stock_orders (id, supplier_name, order_date, received_date, status) '
+        'values (@id, @supplier, @ordered, @received, @status)',
+      ),
+      parameters: {
+        'id': order.id,
+        'supplier': order.supplierName,
+        'ordered': order.orderDate,
+        'received': order.receivedDate,
+        'status': order.status,
+      },
+    );
+    for (final line in order.items) {
+      await session.execute(
+        Sql.named(
+          'insert into stock_order_items (order_id, item_id, item_title, quantity, unit_cost_price) '
+          'values (@orderId, @itemId, @title, @qty, @cost)',
+        ),
+        parameters: {
+          'orderId': order.id,
+          'itemId': line.itemId,
+          'title': line.itemTitle,
+          'qty': line.quantity,
+          'cost': line.unitCostPrice,
+        },
+      );
+    }
+  }
+  for (final issuance in ledger.issuances) {
+    await session.execute(
+      Sql.named(
+        'insert into issuance_records (id, devotee_id, devotee_name, devotee_phone, issued_by, '
+        'issued_at, gross_amount, returned_value, net_payable, total_paid, remaining_balance, status) '
+        'values (@id, @devoteeId, @name, @phone, @by, @at, @gross, @returned, @net, @paid, @balance, @status)',
+      ),
+      parameters: {
+        'id': issuance.id,
+        'devoteeId': issuance.devoteeId,
+        'name': issuance.devoteeName,
+        'phone': issuance.devoteePhone,
+        'by': issuance.issuedByCoordinatorName,
+        'at': issuance.issuedAt,
+        'gross': issuance.grossAmount,
+        'returned': issuance.returnedValue,
+        'net': issuance.netPayable,
+        'paid': issuance.totalPaid,
+        'balance': issuance.remainingBalance,
+        'status': issuance.status,
+      },
+    );
+    for (final line in issuance.items) {
+      await session.execute(
+        Sql.named(
+          'insert into issuance_line_items (issuance_id, item_id, title, language, category, '
+          'qty_issued, qty_returned, unit_selling_price) '
+          'values (@issuanceId, @itemId, @title, @language, @category, @issued, @returned, @price)',
+        ),
+        parameters: {
+          'issuanceId': issuance.id,
+          'itemId': line.itemId,
+          'title': line.title,
+          'language': line.language,
+          'category': line.category,
+          'issued': line.qtyIssued,
+          'returned': line.qtyReturned,
+          'price': line.unitSellingPrice,
+        },
+      );
+    }
+  }
+  for (final payment in ledger.payments) {
+    await session.execute(
+      Sql.named(
+        'insert into settlement_payments (id, receipt_number, issuance_id, devotee_id, devotee_name, '
+        'devotee_phone, returned_items, gross_amount, returned_value, net_payable, amount_paid, '
+        'previous_paid_total, balance_after_payment, payment_mode, transaction_ref, collected_by, paid_at) '
+        'values (@id, @receipt, @issuanceId, @devoteeId, @name, @phone, cast(@items as jsonb), '
+        '@gross, @returned, @net, @paid, @previous, @balance, @mode, @ref, @by, @at)',
+      ),
+      parameters: {
+        'id': payment.id,
+        'receipt': payment.receiptNumber,
+        'issuanceId': payment.issuanceId,
+        'devoteeId': payment.devoteeId,
+        'name': payment.devoteeName,
+        'phone': payment.devoteePhone,
+        'items': jsonEncode(payment.returnedItemsSnapshot),
+        'gross': payment.grossAmount,
+        'returned': payment.returnedValue,
+        'net': payment.netPayable,
+        'paid': payment.amountPaid,
+        'previous': payment.previousPaidTotal,
+        'balance': payment.balanceAfterPayment,
+        'mode': payment.paymentMode,
+        'ref': payment.transactionRef,
+        'by': payment.collectedByCoordinatorName,
+        'at': payment.paidAt,
+      },
+    );
+  }
+}
+
+const _schema = [
+  '''
+create table if not exists counters (
+  id int primary key,
+  next_issuance int not null,
+  next_receipt int not null,
+  next_order int not null
+)
+''',
+  '''
+create table if not exists catalog_items (
+  id text primary key,
+  title text not null,
+  category text not null,
+  language text,
+  book_size text,
+  cost_price double precision not null,
+  selling_price double precision not null,
+  available_stock int not null,
+  issued_out_stock int not null,
+  low_stock_threshold int not null
+)
+''',
+  '''
+create table if not exists devotees (
+  id text primary key,
+  full_name text not null,
+  phone_number text not null,
+  group_or_counselor text,
+  is_blacklisted boolean not null,
+  blacklist_reason text,
+  total_books_taken int not null,
+  total_books_returned int not null,
+  current_pending_due double precision not null
+)
+''',
+  '''
+create table if not exists stock_orders (
+  id text primary key,
+  supplier_name text not null,
+  order_date timestamptz not null,
+  received_date timestamptz,
+  status text not null
+)
+''',
+  '''
+create table if not exists stock_order_items (
+  id bigserial primary key,
+  order_id text not null,
+  item_id text not null,
+  item_title text not null,
+  quantity int not null,
+  unit_cost_price double precision not null
+)
+''',
+  '''
+create table if not exists issuance_records (
+  id text primary key,
+  devotee_id text not null,
+  devotee_name text not null,
+  devotee_phone text not null,
+  issued_by text not null,
+  issued_at timestamptz not null,
+  gross_amount double precision not null,
+  returned_value double precision not null,
+  net_payable double precision not null,
+  total_paid double precision not null,
+  remaining_balance double precision not null,
+  status text not null
+)
+''',
+  '''
+create table if not exists issuance_line_items (
+  id bigserial primary key,
+  issuance_id text not null,
+  item_id text not null,
+  title text not null,
+  language text,
+  category text not null,
+  qty_issued int not null,
+  qty_returned int not null,
+  unit_selling_price double precision not null
+)
+''',
+  '''
+create table if not exists settlement_payments (
+  id text primary key,
+  receipt_number text not null,
+  issuance_id text not null,
+  devotee_id text not null,
+  devotee_name text not null,
+  devotee_phone text not null,
+  returned_items jsonb not null,
+  gross_amount double precision not null,
+  returned_value double precision not null,
+  net_payable double precision not null,
+  amount_paid double precision not null,
+  previous_paid_total double precision not null,
+  balance_after_payment double precision not null,
+  payment_mode text not null,
+  transaction_ref text,
+  collected_by text not null,
+  paid_at timestamptz not null
+)
+''',
+];

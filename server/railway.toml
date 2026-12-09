@@ -1,0 +1,11 @@
+# Railway root for this service is the server directory.
+# Postgres is a separate Railway service. Set DATABASE_URL here to that URL.
+# The Flutter app does not receive DATABASE_URL.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "/app/bin/server"
+healthcheckPath = "/health"
+restartPolicyType = "on_failure"

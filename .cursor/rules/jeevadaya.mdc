@@ -1,0 +1,18 @@
+---
+description: Jeevadaya architecture, roles, receipts, and Railway hosting boundary
+alwaysApply: true
+---
+
+# Jeevadaya Marathon Manager
+
+Read `.cursorrules` and `PROJECT_SPEC.md` before changing models, repositories, or screens.
+
+- Flutter client. Riverpod for state. Freezed + json_serializable for every domain entity.
+- Repositories only: `InventoryRepository`, `IssuanceRepository`, `DevoteeRepository`, `ReportRepository`. UI never touches Postgres.
+- Phase 1 data is in-memory or Drift. The remote impl is an HTTP client to the Railway **dart_frog** API in `server/`. Same JSON field names as the Freezed models.
+- Railway hosts that API and **PostgreSQL**. `DATABASE_URL` stays on the server. The app gets a base URL only. No Firebase, Supabase, or a second backend language.
+- `admin` sees cost price, catalog, purchase orders, blacklist, and reports. `coordinator` issues, returns, settles, and shares receipts. Hide cost price from coordinators.
+- Blacklisted devotees cannot receive new issuances; show `blacklistReason`.
+- Issuance (`issuedUnpaid`) deducts `availableStock` and raises pending due. Settlement accepts returns and cash/UPI/bank payment, then sets `partiallyPaid` or `settled`, and builds an `ACK-YYYY-XXXX` receipt.
+- Books require `language` and `bookSize`. Gifts leave both null.
+- Block qty above `availableStock`, returns above remaining issued qty, and payments above `remainingBalance`. Stock, issuance, and devotee balance updates are atomic.
