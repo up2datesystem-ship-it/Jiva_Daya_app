@@ -10,7 +10,7 @@ RUN dart pub get
 RUN dart pub global activate dart_frog_cli
 ENV PATH="/root/.pub-cache/bin:${PATH}"
 RUN dart_frog build
-RUN dart compile exe build/bin/server.dart -o bin/server
+RUN mkdir -p bin && dart compile exe build/bin/server.dart -o bin/server
 
 FROM scratch
 COPY --from=build /runtime/ /
