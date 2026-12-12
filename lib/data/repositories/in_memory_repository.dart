@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/constants/enums.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/jeevadaya_exception.dart';
+import '../../domain/models/app_user.dart';
 import '../../domain/models/cart_line.dart';
 import '../../domain/models/catalog_item.dart';
 import '../../domain/models/devotee.dart';
@@ -26,6 +27,135 @@ class InMemoryRepository
 
   JeevadayaData data;
   final _uuid = const Uuid();
+  final List<_LocalUser> _users = [
+    _LocalUser(
+      id: 'u-admin-1',
+      email: 'admin@iskconhubballi.com',
+      name: 'Stock Incharge',
+      role: UserRole.admin,
+      pin: '1111',
+      isActive: true,
+      createdAt: DateTime(2026, 12, 1),
+    ),
+    _LocalUser(
+      id: 'u-coord-1',
+      email: 'coordinator@iskconhubballi.com',
+      name: 'Counter Seva',
+      role: UserRole.coordinator,
+      pin: '2222',
+      isActive: true,
+      createdAt: DateTime(2026, 12, 1),
+    ),
+  ];
+
+  List<AppUser> get users => [
+        for (final u in _users) u.toAppUser(),
+      ];
+
+  void loginByEmail({required String email, required String pin}) {
+    final normalized = email.trim().toLowerCase();
+    if (normalized.isEmpty || !normalized.contains('@')) {
+      throw JeevadayaException('Enter a valid email address.');
+    }
+    _LocalUser? match;
+    for (final u in _users) {
+      if (u.email == normalized) {
+        match = u;
+        break;
+      }
+    }
+    if (match == null) {
+      throw JeevadayaException('No account found for this email address.');
+    }
+    if (!match.isActive) {
+      throw JeevadayaException('Access for this email is disabled. Contact Admin.');
+    }
+    if (match.pin != pin.trim()) {
+      throw JeevadayaException('Incorrect PIN for this email.');
+    }
+    data = data.copyWith(
+      session: Session(
+        role: match.role,
+        name: match.name,
+        email: match.email,
+      ),
+    );
+  }
+
+  AppUser createUser({
+    required String email,
+    required String name,
+    required UserRole role,
+    required String pin,
+  }) {
+    final normalized = email.trim().toLowerCase();
+    final trimmedName = name.trim();
+    final trimmedPin = pin.trim();
+    if (normalized.isEmpty || !normalized.contains('@')) {
+      throw JeevadayaException('Enter a valid email address.');
+    }
+    if (trimmedName.isEmpty) {
+      throw JeevadayaException('Name is required.');
+    }
+    if (trimmedPin.length < 4) {
+      throw JeevadayaException('PIN must be at least 4 characters.');
+    }
+    if (_users.any((u) => u.email == normalized)) {
+      throw JeevadayaException('This email address already has login access.');
+    }
+    final created = _LocalUser(
+      id: _uuid.v4(),
+      email: normalized,
+      name: trimmedName,
+      role: role,
+      pin: trimmedPin,
+      isActive: true,
+      createdAt: DateTime.now(),
+    );
+    _users.add(created);
+    return created.toAppUser();
+  }
+
+  AppUser updateUser({
+    required String id,
+    String? name,
+    UserRole? role,
+    bool? isActive,
+    String? pin,
+  }) {
+    final index = _users.indexWhere((u) => u.id == id);
+    if (index < 0) throw JeevadayaException('User not found.');
+    final current = _users[index];
+    final nextRole = role ?? current.role;
+    final nextActive = isActive ?? current.isActive;
+    if (current.role == UserRole.admin &&
+        current.isActive &&
+        (nextRole != UserRole.admin || !nextActive)) {
+      final otherAdmins = _users
+          .where((u) => u.id != id && u.role == UserRole.admin && u.isActive)
+          .length;
+      if (otherAdmins == 0) {
+        throw JeevadayaException('Cannot remove or disable the last active admin.');
+      }
+    }
+    final nextName = (name ?? current.name).trim();
+    if (nextName.isEmpty) throw JeevadayaException('Name cannot be empty.');
+    final nextPin = (pin != null && pin.trim().isNotEmpty) ? pin.trim() : current.pin;
+    if (nextPin.length < 4) {
+      throw JeevadayaException('PIN must be at least 4 characters.');
+    }
+    final updated = _LocalUser(
+      id: current.id,
+      email: current.email,
+      name: nextName,
+      role: nextRole,
+      pin: nextPin,
+      isActive: nextActive,
+      createdAt: current.createdAt,
+    );
+    _users[index] = updated;
+    return updated.toAppUser();
+  }
 
   @override
   List<CatalogItem> get items => data.items;
@@ -769,3 +899,32 @@ class _Priced {
 }
 
 InMemoryRepository seededRepository() => InMemoryRepository(seedData());
+
+class _LocalUser {
+  const _LocalUser({
+    required this.id,
+    required this.email,
+    required this.name,
+    required this.role,
+    required this.pin,
+    required this.isActive,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String email;
+  final String name;
+  final UserRole role;
+  final String pin;
+  final bool isActive;
+  final DateTime createdAt;
+
+  AppUser toAppUser() => AppUser(
+        id: id,
+        email: email,
+        name: name,
+        role: role,
+        isActive: isActive,
+        createdAt: createdAt,
+      );
+}

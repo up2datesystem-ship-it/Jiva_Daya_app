@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/constants/enums.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../data/providers/store_provider.dart';
@@ -15,23 +14,28 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _email = TextEditingController();
   final _pin = TextEditingController();
-  UserRole _role = UserRole.admin;
+  bool _obscure = true;
   bool _loading = false;
 
   @override
   void dispose() {
+    _email.dispose();
     _pin.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (_loading) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _loading = true);
     try {
-      await ref
-          .read(storeProvider.notifier)
-          .loginAsync(role: _role, pin: _pin.text.trim());
+      await ref.read(storeProvider.notifier).loginByEmailAsync(
+            email: _email.text.trim(),
+            pin: _pin.text.trim(),
+          );
     } on JeevadayaException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -80,51 +84,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SegmentedButton<UserRole>(
-                          segments: const [
-                            ButtonSegment(
-                              value: UserRole.admin,
-                              label: Text('Admin'),
-                              icon: Icon(Icons.admin_panel_settings_outlined, size: 18),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextFormField(
+                            controller: _email,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: 'Email address',
+                              hintText: 'admin@iskconhubballi.com',
+                              prefixIcon: Icon(Icons.mail_outline),
                             ),
-                            ButtonSegment(
-                              value: UserRole.coordinator,
-                              label: Text('Coordinator'),
-                              icon: Icon(Icons.badge_outlined, size: 18),
+                            validator: (value) {
+                              final text = (value ?? '').trim();
+                              if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                  .hasMatch(text)) {
+                                return 'Enter a valid email address.';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _pin,
+                            obscureText: _obscure,
+                            textInputAction: TextInputAction.done,
+                            decoration: InputDecoration(
+                              labelText: 'PIN / Password',
+                              prefixIcon: const Icon(Icons.lock_outline),
+                              suffixIcon: IconButton(
+                                tooltip: _obscure ? 'Show PIN' : 'Hide PIN',
+                                onPressed: () =>
+                                    setState(() => _obscure = !_obscure),
+                                icon: Icon(
+                                  _obscure
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
                             ),
-                          ],
-                          selected: {_role},
-                          onSelectionChanged: (value) =>
-                              setState(() => _role = value.first),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          controller: _pin,
-                          keyboardType: TextInputType.number,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            labelText: 'PIN',
-                            prefixIcon: Icon(Icons.lock_outline),
+                            validator: (value) {
+                              if (value == null || value.trim().isEmpty) {
+                                return 'Enter your PIN or password.';
+                              }
+                              return null;
+                            },
+                            onFieldSubmitted: (_) => _submit(),
                           ),
-                          onSubmitted: (_) => _submit(),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Demo PINs: Admin 1111 · Coordinator 2222',
-                          textAlign: TextAlign.center,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.mutedInk,
+                          const SizedBox(height: 12),
+                          Text(
+                            'Default Admin: admin@iskconhubballi.com (1111)',
+                            textAlign: TextAlign.center,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colors.mutedInk,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: _loading ? null : _submit,
-                          child: Text(_loading ? 'Signing in...' : 'Sign in'),
-                        ),
-                      ],
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: _loading ? null : _submit,
+                            child: Text(_loading ? 'Signing in...' : 'Sign in'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

@@ -1,6 +1,7 @@
 import 'package:dart_frog/dart_frog.dart';
 
 import 'package:jeevadaya_server/http.dart';
+import 'package:jeevadaya_server/ledger.dart';
 
 const _corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -21,15 +22,26 @@ Handler middleware(Handler handler) {
     } else {
       final header = context.request.headers['authorization'] ?? '';
       final token = header.startsWith('Bearer ') ? header.substring(7) : '';
-      // shortcut: demo tokens are the role names, replace with signed tokens before a public deploy.
-      if (token != 'admin' && token != 'coordinator') {
+      final (String, String, String)? session;
+      try {
+        session = token.isEmpty ? null : await (await store()).findSession(token);
+      } on ApiException catch (error) {
+        return Response.json(
+          statusCode: error.status,
+          headers: _corsHeaders,
+          body: {'message': error.message},
+        );
+      }
+      if (session == null) {
         return Response.json(
           statusCode: 401,
           headers: _corsHeaders,
           body: {'message': 'Sign in required.'},
         );
       }
-      response = await handler(context.provide<Caller>(() => Caller(token)));
+      response = await handler(
+        context.provide<Caller>(() => Caller(session!.$1, session.$2, session.$3)),
+      );
     }
     return response.copyWith(
       headers: {...response.headers, ..._corsHeaders},

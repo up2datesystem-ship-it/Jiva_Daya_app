@@ -12,17 +12,11 @@ Future<Response> onRequest(RequestContext context) {
     final preview = await db.run((ledger) {
       return ledger.previewSettlement(
         issuanceId: body['issuanceId'] as String? ?? '',
-        returnedQty: _qty(body['returnedQty']),
+        returnedQty: readQty(body['returnedQty']),
         amountPaid: (body['amountPaid'] as num?)?.toDouble() ?? 0,
       );
-    });
+    }, write: false);
     return Response.json(body: preview);
   });
 }
 
-Map<String, int> _qty(Object? raw) {
-  if (raw is! Map) return {};
-  return {
-    for (final entry in raw.entries) entry.key.toString(): (entry.value as num).toInt(),
-  };
-}

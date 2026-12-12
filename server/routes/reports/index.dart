@@ -12,7 +12,7 @@ Future<Response> onRequest(RequestContext context) {
     final from = DateTime.tryParse(params['from'] ?? '') ?? DateTime.utc(2020);
     final to = DateTime.tryParse(params['to'] ?? '') ?? DateTime.now().toUtc();
     final db = await store();
-    final report = await db.run((ledger) => ledger.report(from: from, to: to));
+    final report = await db.run((ledger) => ledger.report(from: from, to: to), write: false);
     return Response.json(body: report);
   });
 }

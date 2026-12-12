@@ -16,7 +16,7 @@ class ReceiptPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'ISKCON Jeevadaya Department - Book Issuance Challan',
+            'ISKCON Jiva Daya - Book Issuance Challan',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 8),
@@ -66,7 +66,7 @@ class ReceiptPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'ISKCON Jeevadaya Department - Payment Acknowledgment Receipt',
+            'ISKCON Jiva Daya - Payment Acknowledgment Receipt',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 8),
@@ -110,7 +110,7 @@ class ReceiptPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'ISKCON Jeevadaya Department - Marathon Report',
+            'ISKCON Jiva Daya - Marathon Report',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.Text('${formatDate(from)} to ${formatDate(to)}'),

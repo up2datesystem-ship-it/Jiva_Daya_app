@@ -335,12 +335,14 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
   }
 
   Future<void> _review(Devotee devotee, List<CartLine> lines) async {
-    final items = ref.read(storeProvider).items;
-    final confirmed = await showDialog<bool>(
+    final store = ref.read(storeProvider);
+    final items = store.items;
+    final issuedByCtrl = TextEditingController(text: store.session?.name ?? '');
+    final confirmed = await showDialog<String?>(
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('Review issuance'),
+          title: const Text('Review issuance voucher'),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -349,6 +351,15 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('${devotee.fullName} · ${devotee.phoneNumber}'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: issuedByCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Issued by',
+                      prefixIcon: Icon(Icons.badge_outlined),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   for (final line in lines)
                     Builder(
@@ -376,21 +387,29 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(context),
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(context, issuedByCtrl.text.trim()),
               child: const Text('Confirm issuance'),
             ),
           ],
         );
       },
     );
-    if (confirmed == true && mounted) _confirm(devotee, lines);
+    final issuedBy = confirmed;
+    issuedByCtrl.dispose();
+    if (issuedBy != null && mounted) {
+      _confirm(devotee, lines, issuedBy);
+    }
   }
 
-  Future<void> _confirm(Devotee devotee, List<CartLine> lines) async {
+  Future<void> _confirm(
+    Devotee devotee,
+    List<CartLine> lines,
+    String issuedBy,
+  ) async {
     if (_submitting) return;
     final session = ref.read(storeProvider).session;
     if (session == null) return;
@@ -398,7 +417,7 @@ class _IssuanceScreenState extends ConsumerState<IssuanceScreen> {
     try {
       final record = await ref.read(storeProvider.notifier).issueAsync(
             devoteeId: devotee.id,
-            coordinatorName: session.name,
+            coordinatorName: issuedBy.isNotEmpty ? issuedBy : session.name,
             lines: lines,
           );
       if (!mounted) return;

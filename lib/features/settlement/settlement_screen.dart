@@ -24,6 +24,7 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
   final _amount = TextEditingController();
   final _ref = TextEditingController();
   PaymentMode _mode = PaymentMode.cash;
+  String? _requestId;
   bool _submitting = false;
 
   @override
@@ -333,6 +334,8 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
     final session = ref.read(storeProvider).session;
     if (session == null) return;
     setState(() => _submitting = true);
+    // Same id on retry after a timeout, so the server does not record the payment twice.
+    _requestId ??= '$issuanceId-${DateTime.now().microsecondsSinceEpoch}';
     try {
       final payment = await ref.read(storeProvider.notifier).settleAsync(
             issuanceId: issuanceId,
@@ -341,7 +344,9 @@ class _SettlementScreenState extends ConsumerState<SettlementScreen> {
             amountPaid: double.tryParse(_amount.text) ?? 0,
             paymentMode: _mode,
             transactionRef: _ref.text,
+            requestId: _requestId,
           );
+      _requestId = null;
       if (!mounted) return;
       setState(() {
         _amount.clear();

@@ -10,18 +10,23 @@ class ApiException implements Exception {
 
 double roundMoney(double value) => (value * 100).round() / 100;
 
-Map<String, String> login({required String role, required String pin}) {
-  if (role == 'admin' && pin == '1111') {
-    return {'role': 'admin', 'name': 'Stock Incharge', 'token': 'admin'};
+const roleNames = {'admin': 'Stock Incharge', 'coordinator': 'Counter Seva'};
+
+/// Checks a PIN against [pins] (role -> PIN, read from env by the caller).
+/// Returns the role's display name.
+String checkPin({
+  required String role,
+  required String pin,
+  required Map<String, String?> pins,
+}) {
+  final expected = pins[role];
+  if (expected == null || expected.isEmpty) {
+    throw ApiException(500, 'PIN for $role is not configured on the server.');
   }
-  if (role == 'coordinator' && pin == '2222') {
-    return {
-      'role': 'coordinator',
-      'name': 'Counter Seva',
-      'token': 'coordinator',
-    };
+  if (pin != expected) {
+    throw ApiException(401, 'That PIN does not match the selected role.');
   }
-  throw ApiException(401, 'That PIN does not match the selected role.');
+  return roleNames[role]!;
 }
 
 class Ledger {
@@ -296,28 +301,18 @@ class Ledger {
     required Map<String, int> returnedQty,
     required double amountPaid,
   }) {
-    try {
-      final priced = _price(
-        issuanceId: issuanceId,
-        returnedQty: returnedQty,
-        amountPaid: amountPaid,
-        requireAction: false,
-      );
-      return {
-        'returnedValue': priced.returnedValue,
-        'netPayable': priced.net,
-        'previousPaid': priced.previousPaid,
-        'remainingBalance': priced.balance,
-      };
-    } on ApiException catch (error) {
-      return {
-        'returnedValue': 0,
-        'netPayable': 0,
-        'previousPaid': 0,
-        'remainingBalance': 0,
-        'error': error.message,
-      };
-    }
+    final priced = _price(
+      issuanceId: issuanceId,
+      returnedQty: returnedQty,
+      amountPaid: amountPaid,
+      requireAction: false,
+    );
+    return {
+      'returnedValue': priced.returnedValue,
+      'netPayable': priced.net,
+      'previousPaid': priced.previousPaid,
+      'remainingBalance': priced.balance,
+    };
   }
 
   PaymentRow settle({
@@ -327,7 +322,20 @@ class Ledger {
     required double amountPaid,
     required String paymentMode,
     String? transactionRef,
+    String? requestId,
   }) {
+    if (requestId != null) {
+      for (final p in payments) {
+        if (p.requestId == requestId) return p; // retry of a saved settlement
+      }
+    }
+    if (!const {'cash', 'upi', 'bankTransfer'}.contains(paymentMode)) {
+      throw ApiException(400, 'Unknown payment mode.');
+    }
+    final ref = (transactionRef ?? '').trim();
+    if (paymentMode != 'cash' && amountPaid > 0 && ref.isEmpty) {
+      throw ApiException(400, 'Enter the transaction reference for non-cash payments.');
+    }
     final priced = _price(
       issuanceId: issuanceId,
       returnedQty: returnedQty,
@@ -358,9 +366,10 @@ class Ledger {
       previousPaidTotal: priced.previousPaid,
       balanceAfterPayment: priced.balance,
       paymentMode: paymentMode,
-      transactionRef: (transactionRef ?? '').trim().isEmpty ? null : transactionRef!.trim(),
+      transactionRef: ref.isEmpty ? null : ref,
       collectedByCoordinatorName: coordinatorName,
       paidAt: DateTime.now().toUtc(),
+      requestId: requestId,
     );
     final nextIssuances = [...issuances]..[priced.index] = updated;
     issuances = nextIssuances;
@@ -552,11 +561,15 @@ class Ledger {
     throw ApiException(404, 'Devotee not found.');
   }
 
+  // Days are counted in IST (the temple's time zone), not UTC.
   bool _inRange(DateTime value, DateTime from, DateTime to) {
-    final day = DateTime.utc(value.toUtc().year, value.toUtc().month, value.toUtc().day);
-    final start = DateTime.utc(from.toUtc().year, from.toUtc().month, from.toUtc().day);
-    final end = DateTime.utc(to.toUtc().year, to.toUtc().month, to.toUtc().day);
-    return !day.isBefore(start) && !day.isAfter(end);
+    DateTime istDay(DateTime t) {
+      final ist = t.toUtc().add(const Duration(hours: 5, minutes: 30));
+      return DateTime.utc(ist.year, ist.month, ist.day);
+    }
+
+    final day = istDay(value);
+    return !day.isBefore(istDay(from)) && !day.isAfter(istDay(to));
   }
 }
 
@@ -968,6 +981,7 @@ class PaymentRow {
     this.transactionRef,
     required this.collectedByCoordinatorName,
     required this.paidAt,
+    this.requestId,
   });
 
   final String id;
@@ -987,6 +1001,7 @@ class PaymentRow {
   final String? transactionRef;
   final String collectedByCoordinatorName;
   final DateTime paidAt;
+  final String? requestId;
 
   Map<String, Object?> toJson() => {
         'id': id,

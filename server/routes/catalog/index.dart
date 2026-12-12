@@ -7,7 +7,7 @@ Future<Response> onRequest(RequestContext context) {
   return guard(() async {
     final db = await store();
     if (context.request.method == HttpMethod.get) {
-      final items = await db.run((ledger) => ledger.items.map((item) => item.toJson()).toList());
+      final items = await db.run((ledger) => ledger.items.map((item) => item.toJson()).toList(), write: false);
       return Response.json(body: items);
     }
     if (context.request.method == HttpMethod.post) {

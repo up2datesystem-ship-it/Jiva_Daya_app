@@ -43,24 +43,25 @@ class _DevoteesScreenState extends ConsumerState<DevoteesScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: TextField(
-            controller: _search,
-            decoration: const InputDecoration(
-              labelText: 'Search name or phone',
-              prefixIcon: Icon(Icons.search),
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: () => _editDevotee(context),
-              icon: const Icon(Icons.person_add_alt_1),
-              label: const Text('Add devotee'),
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  decoration: const InputDecoration(
+                    labelText: 'Search name or phone',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 10),
+              FilledButton.icon(
+                onPressed: () => _editDevotee(context),
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('Add person'),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -379,7 +380,7 @@ class _DevoteeSheetState extends ConsumerState<_DevoteeSheet> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     subtitle: Text(
-                      '${formatDateTime(issuance.issuedAt)} · Due ${inr(issuance.remainingBalance)}',
+                      '${formatDateTime(issuance.issuedAt)} · By ${issuance.issuedByCoordinatorName} · Due ${inr(issuance.remainingBalance)}',
                     ),
                     trailing: IconButton(
                       tooltip: 'Open slip',

@@ -6,7 +6,7 @@ Future<Response> onRequest(RequestContext context) {
   return guard(() async {
     final db = await store();
     if (context.request.method == HttpMethod.get) {
-      final rows = await db.run((ledger) => ledger.payments.map((row) => row.toJson()).toList());
+      final rows = await db.run((ledger) => ledger.payments.map((row) => row.toJson()).toList(), write: false);
       return Response.json(body: rows);
     }
     if (context.request.method == HttpMethod.post) {
@@ -15,11 +15,12 @@ Future<Response> onRequest(RequestContext context) {
         return ledger
             .settle(
               issuanceId: body['issuanceId'] as String? ?? '',
-              coordinatorName: body['coordinatorName'] as String? ?? '',
-              returnedQty: _qty(body['returnedQty']),
+              coordinatorName: context.read<Caller>().name,
+              returnedQty: readQty(body['returnedQty']),
               amountPaid: (body['amountPaid'] as num?)?.toDouble() ?? 0,
               paymentMode: body['paymentMode'] as String? ?? 'cash',
               transactionRef: body['transactionRef'] as String?,
+              requestId: body['requestId'] as String?,
             )
             .toJson();
       });
@@ -29,9 +30,3 @@ Future<Response> onRequest(RequestContext context) {
   });
 }
 
-Map<String, int> _qty(Object? raw) {
-  if (raw is! Map) return {};
-  return {
-    for (final entry in raw.entries) entry.key.toString(): (entry.value as num).toInt(),
-  };
-}

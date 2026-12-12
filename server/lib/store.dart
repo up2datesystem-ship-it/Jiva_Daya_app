@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:postgres/postgres.dart';
 
 import 'ledger.dart';
@@ -14,7 +16,9 @@ class PostgresStore {
 
   static Future<PostgresStore> open() async {
     final existing = _instance;
-    if (existing != null) return existing;
+    // Reopen if Postgres dropped the connection, instead of failing forever.
+    if (existing != null && existing._connection.isOpen) return existing;
+    _instance = null;
     final url = Platform.environment['DATABASE_URL'];
     if (url == null || url.isEmpty) {
       throw ApiException(500, 'DATABASE_URL is not set.');
@@ -39,7 +43,9 @@ class PostgresStore {
     return store;
   }
 
-  Future<T> run<T>(T Function(Ledger ledger) action) {
+  /// Runs [action] on the ledger in one transaction. Pass `write: false` for
+  /// reads so they do not rewrite the tables.
+  Future<T> run<T>(T Function(Ledger ledger) action, {bool write = true}) {
     return _connection.runTx((session) async {
       await session.execute(
         'lock table catalog_items, stock_orders, stock_order_items, devotees, '
@@ -48,9 +54,249 @@ class PostgresStore {
       );
       final ledger = await _load(session);
       final result = action(ledger);
-      await _save(session, ledger);
+      if (write) await _save(session, ledger);
       return result;
     });
+  }
+
+  static const sessionHours = 12;
+
+  static String hashPin(String pin, [String? salt]) {
+    final s = salt ??
+        base64Url.encode(
+          List<int>.generate(16, (_) => Random.secure().nextInt(256)),
+        );
+    final digest = sha256.convert(utf8.encode('$s:$pin')).toString();
+    return '$s:$digest';
+  }
+
+  static bool verifyPin(String pin, String stored) {
+    final parts = stored.split(':');
+    if (parts.length != 2) return false;
+    final expected = hashPin(pin, parts[0]);
+    if (expected.length != stored.length) return false;
+    var diff = 0;
+    for (var i = 0; i < stored.length; i++) {
+      diff |= expected.codeUnitAt(i) ^ stored.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  Future<String> createSession(String role, String name, String email) async {
+    final random = Random.secure();
+    final token = base64Url.encode(List<int>.generate(32, (_) => random.nextInt(256)));
+    await _connection.execute(
+      Sql.named(
+        'insert into sessions (token, role, name, email) '
+        'values (@token, @role, @name, @email)',
+      ),
+      parameters: {'token': token, 'role': role, 'name': name, 'email': email},
+    );
+    return token;
+  }
+
+  /// Returns (role, name, email) for a live token, or null.
+  Future<(String, String, String)?> findSession(String token) async {
+    final rows = await _connection.execute(
+      Sql.named(
+        "select role, name, coalesce(email, '') as email from sessions where token = @token "
+        "and created_at > now() - interval '$sessionHours hours'",
+      ),
+      parameters: {'token': token},
+    );
+    if (rows.isEmpty) return null;
+    final map = rows.first.toColumnMap();
+    return (
+      map['role'] as String,
+      map['name'] as String,
+      map['email'] as String,
+    );
+  }
+
+  Future<Map<String, Object?>> authenticateEmail({
+    required String email,
+    required String pin,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    if (normalized.isEmpty || !normalized.contains('@')) {
+      throw ApiException(400, 'Enter a valid email address.');
+    }
+    if (pin.trim().isEmpty) {
+      throw ApiException(400, 'PIN is required.');
+    }
+    final rows = await _connection.execute(
+      Sql.named(
+        'select id, email, name, role, pin_hash, is_active '
+        'from users where lower(email) = @email limit 1',
+      ),
+      parameters: {'email': normalized},
+    );
+    if (rows.isEmpty) {
+      throw ApiException(401, 'No account found for this email address.');
+    }
+    final map = rows.first.toColumnMap();
+    if (map['is_active'] != true) {
+      throw ApiException(403, 'Access for this email is disabled. Contact Admin.');
+    }
+    if (!verifyPin(pin, map['pin_hash'] as String)) {
+      throw ApiException(401, 'Incorrect PIN for this email.');
+    }
+    return {
+      'id': map['id'] as String,
+      'email': map['email'] as String,
+      'name': map['name'] as String,
+      'role': map['role'] as String,
+    };
+  }
+
+  Future<List<Map<String, Object?>>> listUsers() async {
+    final rows = await _connection.execute(
+      'select id, email, name, role, is_active, created_at '
+      'from users order by created_at asc',
+    );
+    return [
+      for (final row in rows)
+        () {
+          final map = row.toColumnMap();
+          return {
+            'id': map['id'] as String,
+            'email': map['email'] as String,
+            'name': map['name'] as String,
+            'role': map['role'] as String,
+            'isActive': map['is_active'] as bool,
+            'createdAt': (map['created_at'] as DateTime).toUtc().toIso8601String(),
+          };
+        }(),
+    ];
+  }
+
+  Future<Map<String, Object?>> createUser({
+    required String email,
+    required String name,
+    required String role,
+    required String pin,
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    final trimmedName = name.trim();
+    final trimmedPin = pin.trim();
+    if (normalizedEmail.isEmpty || !normalizedEmail.contains('@')) {
+      throw ApiException(400, 'Enter a valid email address.');
+    }
+    if (trimmedName.isEmpty) {
+      throw ApiException(400, 'Name is required.');
+    }
+    if (role != 'admin' && role != 'coordinator') {
+      throw ApiException(400, 'Role must be admin or coordinator.');
+    }
+    if (trimmedPin.length < 4) {
+      throw ApiException(400, 'PIN must be at least 4 characters.');
+    }
+    final existing = await _connection.execute(
+      Sql.named('select id from users where lower(email) = @email limit 1'),
+      parameters: {'email': normalizedEmail},
+    );
+    if (existing.isNotEmpty) {
+      throw ApiException(409, 'This email address already has login access.');
+    }
+    final id = 'u-${DateTime.now().microsecondsSinceEpoch}';
+    final pinHash = hashPin(trimmedPin);
+    await _connection.execute(
+      Sql.named(
+        'insert into users (id, email, name, role, pin_hash, is_active) '
+        'values (@id, @email, @name, @role, @pinHash, true)',
+      ),
+      parameters: {
+        'id': id,
+        'email': normalizedEmail,
+        'name': trimmedName,
+        'role': role,
+        'pinHash': pinHash,
+      },
+    );
+    return {
+      'id': id,
+      'email': normalizedEmail,
+      'name': trimmedName,
+      'role': role,
+      'isActive': true,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+  }
+
+  Future<Map<String, Object?>> updateUser({
+    required String id,
+    String? name,
+    String? role,
+    bool? isActive,
+    String? pin,
+  }) async {
+    final rows = await _connection.execute(
+      Sql.named('select id, email, name, role, is_active, created_at from users where id = @id'),
+      parameters: {'id': id},
+    );
+    if (rows.isEmpty) {
+      throw ApiException(404, 'User not found.');
+    }
+    final current = rows.first.toColumnMap();
+    final nextRole = role ?? current['role'] as String;
+    final nextActive = isActive ?? current['is_active'] as bool;
+    if (nextRole != 'admin' && nextRole != 'coordinator') {
+      throw ApiException(400, 'Role must be admin or coordinator.');
+    }
+    if ((current['role'] == 'admin' && current['is_active'] == true) &&
+        (nextRole != 'admin' || !nextActive)) {
+      final otherAdmins = await _connection.execute(
+        Sql.named(
+          "select count(*) as n from users where role = 'admin' and is_active = true and id <> @id",
+        ),
+        parameters: {'id': id},
+      );
+      final n = otherAdmins.first.toColumnMap()['n'];
+      if (n == 0 || n == '0') {
+        throw ApiException(400, 'Cannot remove or disable the last active admin.');
+      }
+    }
+    final nextName = (name ?? current['name'] as String).trim();
+    if (nextName.isEmpty) {
+      throw ApiException(400, 'Name cannot be empty.');
+    }
+    if (pin != null && pin.trim().isNotEmpty && pin.trim().length < 4) {
+      throw ApiException(400, 'PIN must be at least 4 characters.');
+    }
+    if (pin != null && pin.trim().isNotEmpty) {
+      await _connection.execute(
+        Sql.named(
+          'update users set name = @name, role = @role, is_active = @active, pin_hash = @pinHash where id = @id',
+        ),
+        parameters: {
+          'id': id,
+          'name': nextName,
+          'role': nextRole,
+          'active': nextActive,
+          'pinHash': hashPin(pin.trim()),
+        },
+      );
+    } else {
+      await _connection.execute(
+        Sql.named(
+          'update users set name = @name, role = @role, is_active = @active where id = @id',
+        ),
+        parameters: {
+          'id': id,
+          'name': nextName,
+          'role': nextRole,
+          'active': nextActive,
+        },
+      );
+    }
+    return {
+      'id': id,
+      'email': current['email'] as String,
+      'name': nextName,
+      'role': nextRole,
+      'isActive': nextActive,
+      'createdAt': (current['created_at'] as DateTime).toUtc().toIso8601String(),
+    };
   }
 
   Future<void> _ensure() async {
@@ -63,6 +309,45 @@ class PostgresStore {
       await _connection.runTx((session) async {
         await _save(session, seedLedger());
       });
+    }
+    final userCount = await _connection.execute('select count(*) as n from users');
+    final u = userCount.first.toColumnMap()['n'];
+    if (u == 0 || u == '0') {
+      final adminEmail = (Platform.environment['ADMIN_EMAIL'] ?? 'admin@iskconhubballi.com')
+          .trim()
+          .toLowerCase();
+      final adminPin = (Platform.environment['ADMIN_PIN'] ?? '1111').trim();
+      final coordEmail =
+          (Platform.environment['COORDINATOR_EMAIL'] ?? 'coordinator@iskconhubballi.com')
+              .trim()
+              .toLowerCase();
+      final coordPin = (Platform.environment['COORDINATOR_PIN'] ?? '2222').trim();
+      await _connection.execute(
+        Sql.named(
+          'insert into users (id, email, name, role, pin_hash, is_active) '
+          'values (@id, @email, @name, @role, @pinHash, true)',
+        ),
+        parameters: {
+          'id': 'u-admin-1',
+          'email': adminEmail,
+          'name': 'Stock Incharge',
+          'role': 'admin',
+          'pinHash': hashPin(adminPin),
+        },
+      );
+      await _connection.execute(
+        Sql.named(
+          'insert into users (id, email, name, role, pin_hash, is_active) '
+          'values (@id, @email, @name, @role, @pinHash, true)',
+        ),
+        parameters: {
+          'id': 'u-coord-1',
+          'email': coordEmail,
+          'name': 'Counter Seva',
+          'role': 'coordinator',
+          'pinHash': hashPin(coordPin),
+        },
+      );
     }
   }
 }
@@ -209,6 +494,7 @@ Future<Ledger> _load(Session session) async {
             transactionRef: map['transaction_ref'] as String?,
             collectedByCoordinatorName: map['collected_by'] as String,
             paidAt: map['paid_at'] as DateTime,
+            requestId: map['request_id'] as String?,
           );
         }(),
     ],
@@ -353,9 +639,10 @@ Future<void> _save(Session session, Ledger ledger) async {
       Sql.named(
         'insert into settlement_payments (id, receipt_number, issuance_id, devotee_id, devotee_name, '
         'devotee_phone, returned_items, gross_amount, returned_value, net_payable, amount_paid, '
-        'previous_paid_total, balance_after_payment, payment_mode, transaction_ref, collected_by, paid_at) '
+        'previous_paid_total, balance_after_payment, payment_mode, transaction_ref, collected_by, paid_at, '
+        'request_id) '
         'values (@id, @receipt, @issuanceId, @devoteeId, @name, @phone, cast(@items as jsonb), '
-        '@gross, @returned, @net, @paid, @previous, @balance, @mode, @ref, @by, @at)',
+        '@gross, @returned, @net, @paid, @previous, @balance, @mode, @ref, @by, @at, @requestId)',
       ),
       parameters: {
         'id': payment.id,
@@ -375,6 +662,7 @@ Future<void> _save(Session session, Ledger ledger) async {
         'ref': payment.transactionRef,
         'by': payment.collectedByCoordinatorName,
         'at': payment.paidAt,
+        'requestId': payment.requestId,
       },
     );
   }
@@ -485,4 +773,26 @@ create table if not exists settlement_payments (
   paid_at timestamptz not null
 )
 ''',
+  'alter table settlement_payments add column if not exists request_id text',
+  '''
+create table if not exists sessions (
+  token text primary key,
+  role text not null,
+  name text not null,
+  created_at timestamptz not null default now()
+)
+''',
+  'alter table sessions add column if not exists email text',
+  '''
+create table if not exists users (
+  id text primary key,
+  email text unique not null,
+  name text not null,
+  role text not null,
+  pin_hash text not null,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+)
+''',
+  "delete from sessions where created_at < now() - interval '7 days'",
 ];

@@ -129,7 +129,7 @@ class _IssuanceSlipPage extends ConsumerWidget {
       title: 'Issuance Slip',
       filename: '${slip.id}.pdf',
       shareText:
-          'Issuance slip ${slip.id} for ${slip.devoteeName} (${slip.devoteePhone}). ISKCON Jeevadaya Department.',
+          'Issuance slip ${slip.id} for ${slip.devoteeName} (${slip.devoteePhone}). ISKCON Jiva Daya.',
       loadPdf: () => ReceiptPdfService().issuanceSlip(slip),
     );
   }
@@ -177,7 +177,7 @@ class _AckPage extends ConsumerWidget {
       title: savedPayment.receiptNumber,
       filename: '${savedPayment.receiptNumber}.pdf',
       shareText:
-          '${savedPayment.receiptNumber} for ${savedPayment.devoteeName} (${savedPayment.devoteePhone}). ISKCON Jeevadaya Department.',
+          '${savedPayment.receiptNumber} for ${savedPayment.devoteeName} (${savedPayment.devoteePhone}). ISKCON Jiva Daya.',
       loadPdf: () => ReceiptPdfService().acknowledgment(
         payment: savedPayment,
         issuance: savedIssuance,

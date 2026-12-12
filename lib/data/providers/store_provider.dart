@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/enums.dart';
+import '../../domain/models/app_user.dart';
 import '../../domain/models/cart_line.dart';
 import '../../domain/models/catalog_item.dart';
 import '../../domain/models/devotee.dart';
@@ -59,6 +60,67 @@ class JeevadayaStore extends Notifier<JeevadayaData>
     final fresh = await remote.fetchAll(nextSession);
     _repo = InMemoryRepository(fresh);
     _commit();
+  }
+
+  Future<void> loginByEmailAsync({
+    required String email,
+    required String pin,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      _repo.loginByEmail(email: email, pin: pin);
+      _commit();
+      return;
+    }
+    final nextSession = await remote.loginByEmail(email: email, pin: pin);
+    final fresh = await remote.fetchAll(nextSession);
+    _repo = InMemoryRepository(fresh);
+    _commit();
+  }
+
+  Future<List<AppUser>> fetchUsersAsync() async {
+    final remote = _remote;
+    if (remote == null) return _repo.users;
+    return remote.fetchUsers();
+  }
+
+  Future<AppUser> createUserAsync({
+    required String email,
+    required String name,
+    required UserRole role,
+    required String pin,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return _repo.createUser(email: email, name: name, role: role, pin: pin);
+    }
+    return remote.createUser(email: email, name: name, role: role, pin: pin);
+  }
+
+  Future<AppUser> updateUserAsync({
+    required String id,
+    String? name,
+    UserRole? role,
+    bool? isActive,
+    String? pin,
+  }) async {
+    final remote = _remote;
+    if (remote == null) {
+      return _repo.updateUser(
+        id: id,
+        name: name,
+        role: role,
+        isActive: isActive,
+        pin: pin,
+      );
+    }
+    return remote.updateUser(
+      id: id,
+      name: name,
+      role: role,
+      isActive: isActive,
+      pin: pin,
+    );
   }
 
   Future<CatalogItem> createItemAsync({
@@ -244,6 +306,7 @@ class JeevadayaStore extends Notifier<JeevadayaData>
     required double amountPaid,
     required PaymentMode paymentMode,
     String? transactionRef,
+    String? requestId,
   }) async {
     final remote = _remote;
     if (remote == null) {
@@ -263,6 +326,7 @@ class JeevadayaStore extends Notifier<JeevadayaData>
       amountPaid: amountPaid,
       paymentMode: paymentMode,
       transactionRef: transactionRef,
+      requestId: requestId,
     );
     await refreshFromServer();
     return payment;

@@ -246,7 +246,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       builder: (_) => PdfActionsScreen(
                         title: 'Marathon report',
                         filename: 'marathon-report.pdf',
-                        shareText: 'ISKCON Jeevadaya marathon report',
+                        shareText: 'ISKCON Jiva Daya marathon report',
                         loadPdf: () => ReceiptPdfService()
                             .marathonReport(report, _from, _to),
                       ),

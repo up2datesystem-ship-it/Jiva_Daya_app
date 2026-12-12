@@ -11,8 +11,9 @@ import '../inventory/inventory_screen.dart';
 import '../issuance/issuance_screen.dart';
 import '../reports/reports_screen.dart';
 import '../settlement/settlement_screen.dart';
+import '../users/users_screen.dart';
 
-enum Dest { dashboard, inventory, devotees, issuance, settlement, reports }
+enum Dest { dashboard, inventory, devotees, issuance, settlement, reports, users }
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
@@ -39,9 +40,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final wideDests = [
       ...phoneDests,
       if (isAdmin) Dest.reports,
+      if (isAdmin) Dest.users,
     ];
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final dest = (wide ? wideDests : [...phoneDests, if (isAdmin) Dest.reports])
+    final dest = (wide
+                ? wideDests
+                : [...phoneDests, if (isAdmin) Dest.reports, if (isAdmin) Dest.users])
             .contains(_dest)
         ? _dest
         : Dest.dashboard;
@@ -53,6 +57,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       Dest.issuance => const IssuanceScreen(),
       Dest.settlement => const SettlementScreen(),
       Dest.reports => const ReportsScreen(),
+      Dest.users => const UsersScreen(),
     };
 
     final colors = context.jColors;
@@ -72,7 +77,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               tone: isAdmin ? BadgeTone.info : BadgeTone.neutral,
             ),
           ),
-          if (!wide && isAdmin)
+          if (!wide && isAdmin) ...[
             IconButton(
               tooltip: 'Reports',
               onPressed: () => _open(Dest.reports),
@@ -80,6 +85,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 dest == Dest.reports ? Icons.insights : Icons.insights_outlined,
               ),
             ),
+            IconButton(
+              tooltip: 'User access',
+              onPressed: () => _open(Dest.users),
+              icon: Icon(
+                dest == Dest.users
+                    ? Icons.manage_accounts
+                    : Icons.manage_accounts_outlined,
+              ),
+            ),
+          ],
           IconButton(
             tooltip: 'Sync with server',
             onPressed: () async {
@@ -157,15 +172,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         Dest.issuance => 'Issue',
         Dest.settlement => 'Settle',
         Dest.reports => 'Reports',
+        Dest.users => 'Users',
       };
 
   static String _label(Dest dest) => switch (dest) {
         Dest.dashboard => 'Dashboard',
         Dest.inventory => 'Inventory',
-        Dest.devotees => 'Devotees',
+        Dest.devotees => 'People',
         Dest.issuance => 'Issue Books',
         Dest.settlement => 'Settle Payment',
         Dest.reports => 'Reports',
+        Dest.users => 'User Access',
       };
 
   static IconData _icon(Dest dest) => switch (dest) {
@@ -175,6 +192,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         Dest.issuance => Icons.outbox_outlined,
         Dest.settlement => Icons.payments_outlined,
         Dest.reports => Icons.insights_outlined,
+        Dest.users => Icons.manage_accounts_outlined,
       };
 
   static IconData _selectedIcon(Dest dest) => switch (dest) {
@@ -184,5 +202,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         Dest.issuance => Icons.outbox_rounded,
         Dest.settlement => Icons.payments_rounded,
         Dest.reports => Icons.insights_rounded,
+        Dest.users => Icons.manage_accounts_rounded,
       };
 }

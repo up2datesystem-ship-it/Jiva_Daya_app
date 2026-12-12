@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/constants/enums.dart';
 import '../../domain/jeevadaya_exception.dart';
+import '../../domain/models/app_user.dart';
 import '../../domain/models/cart_line.dart';
 import '../../domain/models/catalog_item.dart';
 import '../../domain/models/devotee.dart';
@@ -96,7 +97,73 @@ class RemoteApiClient {
       role: raw['role'] == 'admin' ? UserRole.admin : UserRole.coordinator,
       name: raw['name'] as String? ??
           (role == UserRole.admin ? 'Stock Incharge' : 'Counter Seva'),
+      email: raw['email'] as String? ?? '',
     );
+  }
+
+  Future<Session> loginByEmail({
+    required String email,
+    required String pin,
+  }) async {
+    final raw = await _send(
+      'POST',
+      '/login',
+      body: {'email': email.trim().toLowerCase(), 'pin': pin},
+    ) as Map<String, dynamic>;
+    _token = raw['token'] as String?;
+    final roleStr = raw['role'] as String? ?? 'coordinator';
+    return Session(
+      role: roleStr == 'admin' ? UserRole.admin : UserRole.coordinator,
+      name: raw['name'] as String? ?? email.trim(),
+      email: raw['email'] as String? ?? email.trim().toLowerCase(),
+    );
+  }
+
+  Future<List<AppUser>> fetchUsers() async {
+    final raw = await _send('GET', '/users') as List;
+    return [
+      for (final item in raw)
+        AppUser.fromJson(Map<String, dynamic>.from(item as Map)),
+    ];
+  }
+
+  Future<AppUser> createUser({
+    required String email,
+    required String name,
+    required UserRole role,
+    required String pin,
+  }) async {
+    final raw = await _send(
+      'POST',
+      '/users',
+      body: {
+        'email': email.trim().toLowerCase(),
+        'name': name.trim(),
+        'role': role.name,
+        'pin': pin.trim(),
+      },
+    ) as Map<String, dynamic>;
+    return AppUser.fromJson(raw);
+  }
+
+  Future<AppUser> updateUser({
+    required String id,
+    String? name,
+    UserRole? role,
+    bool? isActive,
+    String? pin,
+  }) async {
+    final raw = await _send(
+      'PATCH',
+      '/users/$id',
+      body: {
+        if (name != null) 'name': name.trim(),
+        if (role != null) 'role': role.name,
+        if (isActive != null) 'isActive': isActive,
+        if (pin != null && pin.trim().isNotEmpty) 'pin': pin.trim(),
+      },
+    ) as Map<String, dynamic>;
+    return AppUser.fromJson(raw);
   }
 
   Future<JeevadayaData> fetchAll(Session session) async {
@@ -254,6 +321,7 @@ class RemoteApiClient {
     required double amountPaid,
     required PaymentMode paymentMode,
     String? transactionRef,
+    String? requestId,
   }) async {
     final raw = await _send(
       'POST',
@@ -265,6 +333,7 @@ class RemoteApiClient {
         'amountPaid': amountPaid,
         'paymentMode': paymentMode.name,
         'transactionRef': transactionRef,
+        'requestId': requestId,
       },
     ) as Map<String, dynamic>;
     return SettlementPayment.fromJson(raw);
