@@ -60,26 +60,86 @@ class PostgresStore {
   }
 
   static const sessionHours = 12;
+  static const _pbkdf2Iterations = 10000;
+
+  static List<int> _pbkdf2HmacSha256(
+    List<int> password,
+    List<int> salt,
+    int iterations,
+    int keyLength,
+  ) {
+    final hmac = Hmac(sha256, password);
+    final numBlocks = (keyLength + 31) ~/ 32;
+    final output = <int>[];
+    for (var block = 1; block <= numBlocks; block++) {
+      final blockBytes = [
+        (block >> 24) & 0xff,
+        (block >> 16) & 0xff,
+        (block >> 8) & 0xff,
+        block & 0xff,
+      ];
+      var u = hmac.convert([...salt, ...blockBytes]).bytes;
+      final t = List<int>.from(u);
+      for (var i = 1; i < iterations; i++) {
+        u = hmac.convert(u).bytes;
+        for (var j = 0; j < t.length; j++) {
+          t[j] ^= u[j];
+        }
+      }
+      output.addAll(t);
+    }
+    return output.sublist(0, keyLength);
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
 
   static String hashPin(String pin, [String? salt]) {
     final s = salt ??
         base64Url.encode(
           List<int>.generate(16, (_) => Random.secure().nextInt(256)),
         );
-    final digest = sha256.convert(utf8.encode('$s:$pin')).toString();
-    return '$s:$digest';
+    final derived = _pbkdf2HmacSha256(
+      utf8.encode(pin),
+      utf8.encode(s),
+      _pbkdf2Iterations,
+      32,
+    );
+    return 'pbkdf2\$$_pbkdf2Iterations\$$s\$${base64Url.encode(derived)}';
   }
 
   static bool verifyPin(String pin, String stored) {
+    if (stored.startsWith('pbkdf2\$')) {
+      final parts = stored.split('\$');
+      if (parts.length != 4) return false;
+      final iterations = int.tryParse(parts[1]);
+      if (iterations == null || iterations <= 0) return false;
+      final derived = _pbkdf2HmacSha256(
+        utf8.encode(pin),
+        utf8.encode(parts[2]),
+        iterations,
+        32,
+      );
+      return _constantTimeEquals(base64Url.encode(derived), parts[3]);
+    }
+    // Legacy salted SHA-256 format: <salt>:<hex>
     final parts = stored.split(':');
     if (parts.length != 2) return false;
-    final expected = hashPin(pin, parts[0]);
-    if (expected.length != stored.length) return false;
-    var diff = 0;
-    for (var i = 0; i < stored.length; i++) {
-      diff |= expected.codeUnitAt(i) ^ stored.codeUnitAt(i);
-    }
-    return diff == 0;
+    final digest = sha256.convert(utf8.encode('${parts[0]}:$pin')).toString();
+    return _constantTimeEquals('${parts[0]}:$digest', stored);
+  }
+
+  Future<void> deleteSession(String token) async {
+    await _connection.execute(
+      Sql.named('delete from sessions where token = @token'),
+      parameters: {'token': token},
+    );
   }
 
   Future<String> createSession(String role, String name, String email) async {
@@ -138,8 +198,15 @@ class PostgresStore {
     if (map['is_active'] != true) {
       throw ApiException(403, 'Access for this email is disabled. Contact Admin.');
     }
-    if (!verifyPin(pin, map['pin_hash'] as String)) {
+    final storedHash = map['pin_hash'] as String;
+    if (!verifyPin(pin, storedHash)) {
       throw ApiException(401, 'Incorrect PIN for this email.');
+    }
+    if (!storedHash.startsWith('pbkdf2\$')) {
+      await _connection.execute(
+        Sql.named('update users set pin_hash = @pinHash where id = @id'),
+        parameters: {'id': map['id'] as String, 'pinHash': hashPin(pin)},
+      );
     }
     return {
       'id': map['id'] as String,

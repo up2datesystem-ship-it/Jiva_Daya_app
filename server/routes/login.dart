@@ -45,7 +45,10 @@ Future<Response> onRequest(RequestContext context) {
       );
     }
 
-    // Legacy role+PIN fallback
+    // Legacy role+PIN fallback (disabled unless ALLOW_LEGACY_ROLE_LOGIN=true)
+    if (Platform.environment['ALLOW_LEGACY_ROLE_LOGIN'] != 'true') {
+      throw ApiException(400, 'Email address and PIN are required.');
+    }
     final role = body['role'] as String? ?? '';
     final String name;
     try {

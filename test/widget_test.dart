@@ -26,7 +26,7 @@ Future<void> _signInAdmin(WidgetTester tester) async {
 void main() {
   testWidgets('login screen shows email and PIN inputs', (tester) async {
     await tester.pumpWidget(_offlineApp());
-    expect(find.text('Jeevadaya Marathon'), findsOneWidget);
+    expect(find.text('Jīvadayā Marathon'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'Email address'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'PIN / Password'), findsOneWidget);
   });

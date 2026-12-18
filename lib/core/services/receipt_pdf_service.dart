@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 import '../../domain/models/issuance_record.dart';
 import '../../domain/models/marathon_report.dart';
@@ -16,7 +17,7 @@ class ReceiptPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'ISKCON Jiva Daya - Book Issuance Challan',
+            'ISKCON Jīvadayā - Book Issuance Challan',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 8),
@@ -66,7 +67,7 @@ class ReceiptPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'ISKCON Jiva Daya - Payment Acknowledgment Receipt',
+            'ISKCON Jīvadayā - Payment Acknowledgment Receipt',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 8),
@@ -110,7 +111,7 @@ class ReceiptPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'ISKCON Jiva Daya - Marathon Report',
+            'ISKCON Jīvadayā - Marathon Report',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.Text('${formatDate(from)} to ${formatDate(to)}'),
@@ -145,8 +146,17 @@ class ReceiptPdfService {
     );
   }
 
-  Future<Uint8List> _save(pw.Widget body) {
-    final doc = pw.Document();
+  Future<Uint8List> _save(pw.Widget body) async {
+    pw.ThemeData? theme;
+    try {
+      theme = pw.ThemeData.withFont(
+        base: await PdfGoogleFonts.notoSansRegular(),
+        bold: await PdfGoogleFonts.notoSansBold(),
+      );
+    } catch (_) {
+      // Fall back to the built-in PDF font when offline (e.g., in tests).
+    }
+    final doc = pw.Document(theme: theme);
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,

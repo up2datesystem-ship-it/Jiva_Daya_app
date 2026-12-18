@@ -1,13 +1,15 @@
+import 'dart:io';
+
 import 'package:dart_frog/dart_frog.dart';
 
 import 'package:jeevadaya_server/http.dart';
 import 'package:jeevadaya_server/ledger.dart';
 
-const _corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Origin, Content-Type, Authorization',
-};
+Map<String, String> get _corsHeaders => {
+      'Access-Control-Allow-Origin': Platform.environment['CORS_ORIGIN'] ?? '*',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Origin, Content-Type, Authorization',
+    };
 
 Handler middleware(Handler handler) {
   return (context) async {

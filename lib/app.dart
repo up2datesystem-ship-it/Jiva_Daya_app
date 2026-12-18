@@ -13,7 +13,7 @@ class JeevadayaApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(storeProvider.select((data) => data.session));
     return MaterialApp(
-      title: 'Jiva Daya',
+      title: 'Jīvadayā',
       theme: buildAppTheme(),
       home: session == null ? const LoginScreen() : const HomeShell(),
     );

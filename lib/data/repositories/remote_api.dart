@@ -34,6 +34,22 @@ class RemoteApiClient {
 
   void clearToken() => _token = null;
 
+  Future<void> logout() async {
+    final token = _token;
+    _token = null;
+    if (token == null) return;
+    try {
+      await _client
+          .post(
+            _uri('/logout'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Local session is already cleared; ignore network errors on sign-out.
+    }
+  }
+
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
   Map<String, String> _headers({bool jsonBody = false}) => {

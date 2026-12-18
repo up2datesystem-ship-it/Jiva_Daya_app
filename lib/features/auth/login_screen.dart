@@ -64,7 +64,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const Center(child: JeevadayaLogo(size: 84)),
                 const SizedBox(height: 16),
                 Text(
-                  'Jeevadaya Marathon',
+                  'Jīvadayā Marathon',
                   textAlign: TextAlign.center,
                   style: textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.w800,

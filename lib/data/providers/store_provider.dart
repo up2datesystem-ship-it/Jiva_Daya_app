@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -358,7 +360,7 @@ class JeevadayaStore extends Notifier<JeevadayaData>
 
   @override
   void logout() {
-    _remote?.clearToken();
+    unawaited(_remote?.logout());
     _repo.logout();
     _commit();
   }
